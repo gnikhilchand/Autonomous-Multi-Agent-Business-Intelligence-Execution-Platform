@@ -292,20 +292,6 @@ CMD ["sh", "-c", "python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 & st
 
 MIT License - See LICENSE file for details
 
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests for new functionality
-5. Submit a pull request
-
-## 📧 Support
-
-For issues and questions:
-- GitHub Issues: [Create an issue]
-- Email: [Your email]
-
 ## 🙏 Acknowledgments
 
 - OpenAI for GPT models
@@ -315,5 +301,3 @@ For issues and questions:
 - Streamlit team
 
 ---
-
-Built with ❤️ by the AI Engineering Team
