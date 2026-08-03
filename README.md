@@ -286,11 +286,7 @@ CMD ["sh", "-c", "python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 & st
 3. **Redis** - Set up Redis for async task queuing
 4. **Monitoring** - Configure LangSmith or OpenTelemetry
 5. **SSL** - Use HTTPS with proper certificates
-6. **Authentication** - Implement proper JWT authentication
 
-## 📝 License
-
-MIT License - See LICENSE file for details
 
 ## 🙏 Acknowledgments
 
