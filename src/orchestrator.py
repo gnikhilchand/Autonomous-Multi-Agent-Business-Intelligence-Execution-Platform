@@ -157,16 +157,22 @@ class AgentOrchestrator:
             return
         
         try:
+            def _mark_agent(agent_key: str, status: TaskStatus) -> None:
+                if agent_key in context.agent_states:
+                    context.agent_states[agent_key].status = status
+                    context.agent_states[agent_key].last_update = datetime.now()
+
             # Phase 1: Initialization & Input Analysis
             context.current_phase = WorkflowPhase.INITIALIZATION
             self._emit_event(WorkflowEvent(
                 event_type="phase_started",
                 data={"phase": WorkflowPhase.INITIALIZATION, "workflow_id": workflow_id}
             ))
-            
+            _mark_agent("orchestrator", TaskStatus.IN_PROGRESS)
             analysis = await self.agents["orchestrator"].execute(
                 {"action": "analyze"}, context
             )
+            _mark_agent("orchestrator", TaskStatus.COMPLETED)
             context.intermediate_results["input_analysis"] = analysis
             
             # Phase 2: Research (enriched via MCP hybrid retrieval)
@@ -176,6 +182,7 @@ class AgentOrchestrator:
                 data={"phase": WorkflowPhase.RESEARCH, "workflow_id": workflow_id}
             ))
 
+            _mark_agent("memory", TaskStatus.IN_PROGRESS)
             try:
                 mcp_ctx = await self.mcp_client.retrieve_bi_context(
                     query=f"{context.user_input.company_description} {context.user_input.product_details}",
@@ -185,10 +192,13 @@ class AgentOrchestrator:
                 context.intermediate_results["mcp_context"] = mcp_ctx.model_dump()
             except Exception as mcp_exc:
                 logger.warning("MCP context enrichment skipped: %s", mcp_exc)
+            _mark_agent("memory", TaskStatus.COMPLETED)
             
+            _mark_agent("research", TaskStatus.IN_PROGRESS)
             research_result = await self.agents["research"].execute(
                 {"focus_areas": analysis.get("focus_areas", [])}, context
             )
+            _mark_agent("research", TaskStatus.COMPLETED)
             context.intermediate_results["research_findings"] = research_result
             
             # Phase 3: Strategy Development
@@ -198,9 +208,11 @@ class AgentOrchestrator:
                 data={"phase": WorkflowPhase.STRATEGY, "workflow_id": workflow_id}
             ))
             
+            _mark_agent("strategy", TaskStatus.IN_PROGRESS)
             strategy_result = await self.agents["strategy"].execute(
                 {}, context
             )
+            _mark_agent("strategy", TaskStatus.COMPLETED)
             context.intermediate_results["strategy_recommendations"] = strategy_result
             
             # Phase 4: Critique & Review
@@ -210,6 +222,7 @@ class AgentOrchestrator:
                 data={"phase": WorkflowPhase.CRITIQUE, "workflow_id": workflow_id}
             ))
             
+            _mark_agent("critic", TaskStatus.IN_PROGRESS)
             critique_result = await self.agents["critic"].execute(
                 {"item_to_review": "strategy"}, context
             )
@@ -229,6 +242,7 @@ class AgentOrchestrator:
                     {"item_to_review": "strategy"}, context
                 )
                 context.intermediate_results["critique_report"] = critique_result
+            _mark_agent("critic", TaskStatus.COMPLETED)
             
             # Phase 5: Execution Planning
             context.current_phase = WorkflowPhase.PLANNING
@@ -237,7 +251,9 @@ class AgentOrchestrator:
                 data={"phase": WorkflowPhase.PLANNING, "workflow_id": workflow_id}
             ))
             
+            _mark_agent("planner", TaskStatus.IN_PROGRESS)
             execution_plan = await self.agents["planner"].execute({}, context)
+            _mark_agent("planner", TaskStatus.COMPLETED)
             context.intermediate_results["execution_plan"] = execution_plan
             
             # Phase 6: QA Validation
@@ -247,9 +263,11 @@ class AgentOrchestrator:
                 data={"phase": WorkflowPhase.VALIDATION, "workflow_id": workflow_id}
             ))
             
+            _mark_agent("qa", TaskStatus.IN_PROGRESS)
             qa_result = await self.agents["qa"].execute(
                 {"item_to_validate": "final_report"}, context
             )
+            _mark_agent("qa", TaskStatus.COMPLETED)
             context.intermediate_results["qa_validation"] = qa_result
             
             # Phase 7: Finalization
@@ -264,6 +282,7 @@ class AgentOrchestrator:
             context.final_output = final_report
             
             # Mark as completed
+            context.current_phase = WorkflowPhase.COMPLETED
             context.status = WorkflowStatus.COMPLETED
             context.updated_at = datetime.now()
             
@@ -377,6 +396,9 @@ Provide the improved strategy in the same format."""
     
     def _calculate_progress(self, context: WorkflowContext) -> float:
         """Calculate workflow progress percentage."""
+        if context.status == WorkflowStatus.COMPLETED:
+            return 1.0
+
         phase_weights = {
             WorkflowPhase.INITIALIZATION: 0.05,
             WorkflowPhase.RESEARCH: 0.20,

@@ -299,7 +299,8 @@ async def get_metrics():
         "agent_metrics": agent_metrics,
         "cost_report": cost_report,
         "observability": observability_summary,
-        "active_workflows": len(orchestrator.active_workflows),
+        "active_workflows": len(orchestrator.list_active_workflows()),
+        "total_workflows": len(orchestrator.active_workflows),
         "memory_stats": vector_memory.get_stats(),
         "timestamp": datetime.now().isoformat()
     }

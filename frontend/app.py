@@ -304,7 +304,7 @@ elif page == "Results":
                     st.subheader("Market Research")
                     research = result.get("market_research", {})
                     if research:
-                        st.json(research)
+                        st.text(json.dumps(research, indent=2, default=str))
                     else:
                         st.info("No research data available")
                 
@@ -321,7 +321,7 @@ elif page == "Results":
                                     st.write(f"**Priority:** {rec.get('priority', 'N/A')}")
                                     st.write(f"**Expected Impact:** {rec.get('expected_impact', 'N/A')}")
                         else:
-                            st.json(strategy)
+                            st.text(json.dumps(strategy, indent=2, default=str))
                     else:
                         st.info("No strategy data available")
                 
@@ -329,7 +329,7 @@ elif page == "Results":
                     st.subheader("Execution Plan")
                     plan = result.get("execution_plan", {})
                     if plan:
-                        st.json(plan)
+                        st.text(json.dumps(plan, indent=2, default=str))
                     else:
                         st.info("No execution plan available")
                 
@@ -345,13 +345,13 @@ elif page == "Results":
                         else:
                             st.warning("⚠️ Validation Needs Review")
                         
-                        st.json(qa)
+                        st.text(json.dumps(qa, indent=2, default=str))
                     else:
                         st.info("No QA data available")
                 
                 with tab5:
                     st.subheader("Full Report (JSON)")
-                    st.json(result)
+                    st.text(json.dumps(result, indent=2, default=str))
                 
                 # Download button
                 st.download_button(
