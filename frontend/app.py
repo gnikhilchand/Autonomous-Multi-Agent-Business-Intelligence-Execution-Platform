@@ -6,9 +6,8 @@ import streamlit as st
 import requests
 import json
 import time
-import pandas as pd
 from datetime import datetime
-from typing import Dict, Any
+from typing import Dict
 
 # Page configuration
 st.set_page_config(
@@ -367,14 +366,15 @@ elif page == "Results":
 
 # Page: Metrics
 elif page == "Metrics":
-    st.header("System Metrics")
+    st.header("System Metrics & Observability")
     
     metrics = api_request("GET", "/api/v1/metrics")
     
     if "error" not in metrics:
-        # Cost metrics
-        col1, col2, col3 = st.columns(3)
+        # Cost & Usage metrics
+        col1, col2, col3, col4 = st.columns(4)
         cost_report = metrics.get("cost_report", {})
+        obs = metrics.get("observability", {})
         
         with col1:
             st.metric(
@@ -390,10 +390,28 @@ elif page == "Metrics":
         
         with col3:
             st.metric(
-                "Requests",
+                "LLM Requests",
                 cost_report.get("request_count", 0)
             )
-        
+
+        with col4:
+            st.metric(
+                "Guardrail Blocks",
+                obs.get("guardrail_block_count", 0)
+            )
+
+        # 2027 Observability & Latency Telemetry
+        st.subheader("Observability Telemetry (OTel / Langfuse)")
+        ocol1, ocol2, ocol3, ocol4 = st.columns(4)
+        with ocol1:
+            st.metric("Traced Requests", obs.get("total_requests", 0))
+        with ocol2:
+            st.metric("p50 Latency", f"{obs.get('p50_latency_ms', 0):.1f} ms")
+        with ocol3:
+            st.metric("p95 Latency", f"{obs.get('p95_latency_ms', 0):.1f} ms")
+        with ocol4:
+            st.metric("Langfuse", "Active" if obs.get("langfuse_active") else "Local OTel")
+
         # Agent metrics
         st.subheader("Agent Performance")
         agent_metrics = metrics.get("agent_metrics", {})
@@ -410,9 +428,26 @@ elif page == "Metrics":
                     st.metric("Cost", f"${agent_metrics_data.get('total_cost', 0):.4f}")
         
         # Memory stats
-        st.subheader("Memory Statistics")
+        st.subheader("Memory & Hybrid Retrieval Statistics")
         memory_stats = metrics.get("memory_stats", {})
-        st.json(memory_stats)
+        mcol1, mcol2, mcol3, mcol4 = st.columns(4)
+        with mcol1:
+            st.metric("Chroma Entries", memory_stats.get("total_entries", 0))
+        with mcol2:
+            st.metric("BM25 Entries", memory_stats.get("bm25_entries", 0))
+        with mcol3:
+            st.metric("Retrieval Mode", str(memory_stats.get("retrieval_mode", "hybrid")).upper())
+        with mcol4:
+            st.metric("Reranker", "Enabled" if memory_stats.get("reranker_enabled") else "Disabled")
+
+        last_ret = memory_stats.get("last_retrieval_metrics") or {}
+        if last_ret:
+            st.caption(
+                f"Last Retrieval: mode={last_ret.get('mode')} | "
+                f"latency={last_ret.get('latency_ms', 0)} ms | "
+                f"dense={last_ret.get('dense_candidates', 0)} | "
+                f"bm25={last_ret.get('bm25_candidates', 0)}"
+            )
     else:
         st.error(f"Failed to load metrics: {metrics.get('error', 'Unknown error')}")
 
@@ -424,8 +459,8 @@ elif page == "Settings":
     st.text_input("API Base URL", value=API_BASE_URL, key="api_url")
     
     st.subheader("System Information")
-    st.write(f"**Platform Version:** 1.0.0")
-    st.write(f"**Python Version:** 3.11+")
+    st.write("**Platform Version:** 1.0.0")
+    st.write("**Python Version:** 3.11+")
     st.write(f"**Last Updated:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     
     st.divider()
