@@ -17,10 +17,11 @@ from pydantic import BaseModel, Field
 import uvicorn
 
 from config.settings import settings
-from src.models import BusinessInput, WorkflowStatus
+from src.models import AgentStructuredResponse, BusinessInput, WorkflowStatus
 from src.orchestrator import orchestrator, AgentOrchestrator
 from src.llm_router import llm_router
 from src.memory import vector_memory
+from src.observability import tracer
 
 # Configure logging
 logging.basicConfig(
@@ -70,6 +71,14 @@ class BusinessInputRequest(BaseModel):
     constraints: Optional[List[str]] = []
     budget: Optional[str] = None
     timeline: Optional[str] = None
+
+class BIQueryRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=4000)
+    sql: Optional[str] = None
+    workflow_id: Optional[str] = None
+    top_k: int = Field(default=5, ge=1, le=25)
+    use_reranker: Optional[bool] = None
+    mock_mode: bool = False
 
 class WorkflowResponse(BaseModel):
     workflow_id: str
@@ -140,19 +149,33 @@ async def root():
     """Root endpoint with API information."""
     return {
         "name": "Autonomous Multi-Agent Business Intelligence Platform",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "status": "running",
         "endpoints": {
             "start_workflow": "POST /api/v1/workflows",
+            "bi_query": "POST /api/v1/bi/query",
             "get_status": "GET /api/v1/workflows/{workflow_id}",
             "get_result": "GET /api/v1/workflows/{workflow_id}/result",
             "list_workflows": "GET /api/v1/workflows",
             "cancel_workflow": "DELETE /api/v1/workflows/{workflow_id}",
             "websocket": "WS /ws/{workflow_id}",
             "metrics": "GET /api/v1/metrics",
+            "observability_health": "GET /health/observability",
             "memory_stats": "GET /api/v1/memory/stats"
         }
     }
+
+@app.post("/api/v1/bi/query", response_model=AgentStructuredResponse)
+async def execute_bi_query(request: BIQueryRequest):
+    """Execute a guarded, MCP-powered BI query with end-to-end observability tracing."""
+    return await orchestrator.execute_bi_query(
+        query=request.query,
+        sql=request.sql,
+        workflow_id=request.workflow_id,
+        top_k=request.top_k,
+        use_reranker=request.use_reranker,
+        mock_mode=request.mock_mode,
+    )
 
 @app.post("/api/v1/workflows", response_model=WorkflowResponse)
 async def start_workflow(request: BusinessInputRequest):
@@ -185,6 +208,9 @@ async def start_workflow(request: BusinessInputRequest):
             message="Workflow started successfully. Use the workflow_id to check status."
         )
     
+    except ValueError as e:
+        logger.warning(f"Workflow input blocked: {str(e)}")
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to start workflow: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -264,16 +290,29 @@ async def websocket_endpoint(websocket: WebSocket, workflow_id: str):
 
 @app.get("/api/v1/metrics")
 async def get_metrics():
-    """Get system metrics including agent performance and costs."""
+    """Get system metrics including agent performance, costs, and observability stats."""
     agent_metrics = orchestrator.get_agent_metrics()
     cost_report = llm_router.get_cost_report()
+    observability_summary = tracer.get_summary()
     
     return {
         "agent_metrics": agent_metrics,
         "cost_report": cost_report,
+        "observability": observability_summary,
         "active_workflows": len(orchestrator.active_workflows),
         "memory_stats": vector_memory.get_stats(),
         "timestamp": datetime.now().isoformat()
+    }
+
+@app.get("/health/observability")
+@app.get("/api/v1/health/observability")
+async def get_observability_health():
+    """Return runtime observability summary (p50/p95 latency, routing distribution, guardrail blocks)."""
+    summary = tracer.get_summary()
+    return {
+        "status": "healthy",
+        "timestamp": datetime.now().isoformat(),
+        **summary,
     }
 
 @app.get("/api/v1/memory/stats")
@@ -291,7 +330,9 @@ async def health_check():
             "api": "running",
             "orchestrator": "running",
             "memory": "running",
-            "llm_router": "running"
+            "llm_router": "running",
+            "mcp_tools": "running",
+            "observability": "running",
         }
     }
 

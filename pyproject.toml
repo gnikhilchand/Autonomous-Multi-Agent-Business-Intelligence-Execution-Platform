@@ -1,0 +1,30 @@
+[project]
+name = "autonomous-bi-platform"
+version = "2.0.0"
+description = "Autonomous Multi-Agent Business Intelligence & Execution Platform"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F"]
+ignore = ["E501", "E402", "E712"]
+
+[tool.ruff.lint.per-file-ignores]
+"api/main.py" = ["F401", "F841"]
+"config/settings.py" = ["F401"]
+"src/agents/*.py" = ["F401", "F841"]
+"src/llm_router.py" = ["F401"]
+"src/memory.py" = ["F401"]
+"src/models.py" = ["F401"]
+"src/orchestrator.py" = ["F401"]
+"tests/test_platform.py" = ["F401", "F841"]

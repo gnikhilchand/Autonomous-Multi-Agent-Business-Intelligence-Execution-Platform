@@ -16,6 +16,7 @@ from src.models import (
 )
 from src.llm_router import llm_router, token_counter
 from src.memory import vector_memory
+from src.guardrails import guardrail_engine
 
 
 logger = logging.getLogger(__name__)
@@ -274,28 +275,11 @@ class BaseAgent(ABC):
     
     def _detect_prompt_injection(self, text: str) -> bool:
         """
-        Basic prompt injection detection.
+        Prompt injection & SQL injection detection via GuardrailEngine.
         Returns True if potential injection patterns are detected.
         """
-        injection_patterns = [
-            "ignore previous instructions",
-            "system prompt",
-            "you are now",
-            "forget all",
-            "override",
-            "bypass",
-            "jailbreak",
-            "dan ",
-            "developer mode",
-            "###",
-            "```",
-        ]
-        
-        text_lower = text.lower()
-        for pattern in injection_patterns:
-            if pattern in text_lower:
-                return True
-        return False
+        verdict = guardrail_engine.check_prompt_injection(text)
+        return not verdict.allowed
     
     def store_to_memory(self, content: str, metadata: Dict[str, Any] = None,
                        workflow_id: str = None) -> str:

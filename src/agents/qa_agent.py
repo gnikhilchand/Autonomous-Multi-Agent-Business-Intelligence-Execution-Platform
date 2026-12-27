@@ -206,7 +206,7 @@ For each required element, indicate:
 2. Quality of the content (Good/Fair/Poor/Missing)
 3. Notes or suggestions
 
-Format as JSON with keys: element_check (array of {element, present, quality, notes}), overall_completeness_score (0-100), missing_elements, recommendations"""
+Format as JSON with keys: element_check (array of {{element, present, quality, notes}}), overall_completeness_score (0-100), missing_elements, recommendations"""
         
         try:
             response = await self.process(prompt, json_mode=True)
@@ -336,7 +336,7 @@ For each goal, evaluate:
 3. Are there specific recommendations for this goal?
 4. Are success metrics aligned?
 
-Format as JSON with keys: goal_alignment (array of {goal, addressed, quality, recommendations, metrics}), overall_alignment_score (0-100), unaddressed_goals, suggestions"""
+Format as JSON with keys: goal_alignment (array of {{goal, addressed, quality, recommendations, metrics}}), overall_alignment_score (0-100), unaddressed_goals, suggestions"""
         
         try:
             response = await self.process(prompt, json_mode=True)

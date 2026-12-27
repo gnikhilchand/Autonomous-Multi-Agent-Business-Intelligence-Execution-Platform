@@ -1,0 +1,36 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      - RETRIEVAL_MODE=${RETRIEVAL_MODE:-hybrid}
+      - ENABLE_RERANKER=${ENABLE_RERANKER:-false}
+      - MCP_TRANSPORT=${MCP_TRANSPORT:-inprocess}
+      - OTEL_ENABLED=${OTEL_ENABLED:-true}
+      - LANGFUSE_ENABLED=${LANGFUSE_ENABLED:-false}
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "-m", "mcp_server.bi_tools"]
+    stdin_open: true
+    tty: true
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data

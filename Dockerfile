@@ -37,8 +37,12 @@ RUN mkdir -p /app/data/vector_store && chown -R appuser:appuser /app/data
 # Switch to non-root user
 USER appuser
 
-# Add local packages to PATH
-ENV PATH=/home/appuser/.local/bin:$PATH
+# Add local packages to PATH and set Python runtime defaults
+ENV PATH=/home/appuser/.local/bin:$PATH \
+    PYTHONPATH=/app \
+    PYTHONUNBUFFERED=1 \
+    ENABLE_RERANKER=false \
+    MCP_TRANSPORT=inprocess
 
 # Expose ports
 EXPOSE 8000 8501

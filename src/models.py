@@ -195,3 +195,88 @@ class StreamingResponse(BaseModel):
     content: Optional[str] = None
     data: Optional[Dict[str, Any]] = None
     timestamp: datetime = Field(default_factory=datetime.now)
+
+
+class GuardrailVerdict(BaseModel):
+    """Structured verdict from input/SQL guardrail checks."""
+    allowed: bool
+    reason: Optional[str] = None
+    risk_category: Optional[str] = None
+    matched_patterns: List[str] = Field(default_factory=list)
+
+
+class RouterDecision(BaseModel):
+    """Structured dynamic LLM routing decision."""
+    selected_tier: Literal["small", "medium", "large", "claude"]
+    model_id: str
+    provider: str
+    reason: str
+    fallback_used: bool = False
+
+
+class QueryBusinessMetricsInput(BaseModel):
+    """Validated input schema for MCP query_business_metrics tool."""
+    sql: str = Field(..., min_length=1, max_length=4000, description="Read-only SELECT/WITH SQL query")
+    max_rows: int = Field(default=50, ge=1, le=200, description="Maximum rows returned")
+
+
+class QueryBusinessMetricsOutput(BaseModel):
+    """Structured output schema for MCP query_business_metrics tool."""
+    success: bool
+    columns: List[str] = Field(default_factory=list)
+    rows: List[Dict[str, Any]] = Field(default_factory=list)
+    row_count: int = 0
+    truncated: bool = False
+    execution_ms: float = 0.0
+    sanitized_sql: Optional[str] = None
+    error: Optional[str] = None
+
+
+class RetrieveBIContextInput(BaseModel):
+    """Validated input schema for MCP retrieve_bi_context tool."""
+    query: str = Field(..., min_length=1, max_length=2000, description="Semantic/lexical BI search query")
+    top_k: int = Field(default=5, ge=1, le=25, description="Number of documents to return")
+    workflow_id: Optional[str] = Field(default=None, description="Optional workflow filter")
+    mode: Literal["hybrid", "dense", "bm25"] = "hybrid"
+    use_reranker: Optional[bool] = None
+
+
+class RetrievedChunk(BaseModel):
+    """Single retrieved context chunk with fusion and reranking scores."""
+    id: str
+    content: str
+    score: float = 0.0
+    similarity_score: Optional[float] = None
+    bm25_score: Optional[float] = None
+    rrf_score: Optional[float] = None
+    rerank_score: Optional[float] = None
+    retrieval_method: str = "hybrid_rrf"
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class RetrieveBIContextOutput(BaseModel):
+    """Structured output schema for MCP retrieve_bi_context tool."""
+    success: bool
+    query: str
+    mode: str = "hybrid"
+    reranker_applied: bool = False
+    latency_ms: float = 0.0
+    results: List[RetrievedChunk] = Field(default_factory=list)
+    error: Optional[str] = None
+
+
+class AgentStructuredResponse(BaseModel):
+    """Structured Pydantic response returned by orchestrator BI queries."""
+    query: str
+    status: Literal["completed", "blocked", "error"]
+    summary: str
+    confidence: float = Field(default=0.8, ge=0.0, le=1.0)
+    tool_calls_used: List[str] = Field(default_factory=list)
+    citations: List[str] = Field(default_factory=list)
+    metrics_data: Optional[QueryBusinessMetricsOutput] = None
+    retrieved_context: List[RetrievedChunk] = Field(default_factory=list)
+    router_decision: Optional[RouterDecision] = None
+    guardrail_verdict: GuardrailVerdict
+    trace_id: Optional[str] = None
+    latency_ms: float = 0.0
+    cost_usd: float = 0.0

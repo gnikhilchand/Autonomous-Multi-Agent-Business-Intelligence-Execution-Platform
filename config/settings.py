@@ -61,6 +61,25 @@ class Settings:
         "persist_directory": "./data/vector_store",
         "collection_name": "business_intelligence_memory"
     }
+
+    # Hybrid Retrieval & Cross-Encoder Reranking Configuration
+    RETRIEVAL: Dict[str, Any] = {
+        "mode": os.getenv("RETRIEVAL_MODE", "hybrid"),  # hybrid, dense, bm25
+        "rrf_k": int(os.getenv("RRF_K", 60)),
+        "dense_weight": float(os.getenv("RRF_DENSE_WEIGHT", 0.5)),
+        "bm25_weight": float(os.getenv("RRF_BM25_WEIGHT", 0.5)),
+        "candidate_multiplier": int(os.getenv("RETRIEVAL_CANDIDATE_MULTIPLIER", 3)),
+        "enable_reranker": os.getenv("ENABLE_RERANKER", "false").lower() == "true",
+        "reranker_model": os.getenv("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"),
+        "reranker_top_k": int(os.getenv("RERANKER_TOP_K", 5)),
+    }
+
+    # Model Context Protocol (MCP) Configuration
+    MCP: Dict[str, Any] = {
+        "transport": os.getenv("MCP_TRANSPORT", "inprocess"),  # inprocess, stdio, standalone
+        "max_rows": int(os.getenv("MCP_MAX_ROWS", 50)),
+        "server_module": "mcp_server.bi_tools",
+    }
     
     # Redis Configuration for Async Processing
     REDIS: Dict[str, Any] = {
@@ -103,8 +122,13 @@ class Settings:
         "langsmith_enabled": os.getenv("LANGSMITH_ENABLED", "false").lower() == "true",
         "langsmith_api_key": os.getenv("LANGSMITH_API_KEY", ""),
         "langsmith_project": os.getenv("LANGSMITH_PROJECT", "business-intelligence-platform"),
-        "opentelemetry_enabled": True,
-        "prometheus_port": 9090
+        "langfuse_enabled": os.getenv("LANGFUSE_ENABLED", "false").lower() == "true",
+        "langfuse_public_key": os.getenv("LANGFUSE_PUBLIC_KEY", ""),
+        "langfuse_secret_key": os.getenv("LANGFUSE_SECRET_KEY", ""),
+        "langfuse_host": os.getenv("LANGFUSE_HOST", "https://cloud.langfuse.com"),
+        "opentelemetry_enabled": os.getenv("OTEL_ENABLED", "true").lower() == "true",
+        "otel_exporter_otlp_endpoint": os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+        "prometheus_port": 9090,
     }
     
     # Agent Configuration

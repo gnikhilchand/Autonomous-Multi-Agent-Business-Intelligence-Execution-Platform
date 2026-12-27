@@ -4,6 +4,7 @@ Uses a LangGraph-inspired state machine approach for workflow management.
 """
 import uuid
 import json
+import time
 import asyncio
 import logging
 from typing import Dict, List, Optional, Any, Callable
@@ -13,14 +14,18 @@ from enum import Enum
 from config.settings import settings
 from src.models import (
     BusinessInput, WorkflowContext, WorkflowStatus, TaskStatus,
-    AgentType, AgentState, WorkflowEvent, FinalReport
+    AgentType, AgentState, WorkflowEvent, FinalReport,
+    AgentStructuredResponse, GuardrailVerdict, QueryBusinessMetricsOutput
 )
 from src.agents import (
     OrchestratorAgent, ResearchAgent, StrategyAgent, 
     CriticAgent, PlannerAgent, MemoryAgent, QAAgent
 )
 from src.memory import vector_memory
-from src.llm_router import llm_router
+from src.llm_router import llm_router, token_counter
+from src.guardrails import guardrail_engine
+from src.mcp_client import MCPToolClient, mcp_client as default_mcp_client
+from src.observability import tracer
 
 
 logger = logging.getLogger(__name__)
@@ -46,7 +51,7 @@ class AgentOrchestrator:
     and manages the workflow execution.
     """
     
-    def __init__(self):
+    def __init__(self, mcp_client_instance: Optional[MCPToolClient] = None):
         # Initialize all agents
         self.agents = {
             "orchestrator": OrchestratorAgent(),
@@ -58,6 +63,9 @@ class AgentOrchestrator:
             "qa": QAAgent()
         }
         
+        # Standardized MCP tool client adapter
+        self.mcp_client = mcp_client_instance or default_mcp_client
+
         # Workflow registry
         self.active_workflows: Dict[str, WorkflowContext] = {}
         
@@ -68,7 +76,7 @@ class AgentOrchestrator:
         self._cost_limit = settings.SECURITY["cost_limit_per_session"]
         self._max_iterations = settings.SECURITY["max_agent_iterations"]
         
-        logger.info("Agent Orchestrator initialized")
+        logger.info("Agent Orchestrator initialized (MCP transport=%s)", self.mcp_client.transport)
     
     def on_event(self, callback: Callable[[WorkflowEvent], None]):
         """Register an event callback."""
@@ -92,6 +100,20 @@ class AgentOrchestrator:
         Returns:
             Workflow ID
         """
+        if settings.SECURITY.get("prompt_injection_detection", True):
+            combined_text = " ".join(
+                [
+                    business_input.company_description,
+                    business_input.product_details,
+                    business_input.target_audience,
+                    " ".join(business_input.goals),
+                    " ".join(business_input.constraints or []),
+                ]
+            )
+            verdict = guardrail_engine.check_prompt_injection(combined_text)
+            if not verdict.allowed:
+                raise ValueError(verdict.reason or "Input blocked by security guardrails.")
+
         workflow_id = str(uuid.uuid4())
         
         # Create workflow context
@@ -147,12 +169,22 @@ class AgentOrchestrator:
             )
             context.intermediate_results["input_analysis"] = analysis
             
-            # Phase 2: Research
+            # Phase 2: Research (enriched via MCP hybrid retrieval)
             context.current_phase = WorkflowPhase.RESEARCH
             self._emit_event(WorkflowEvent(
                 event_type="phase_started",
                 data={"phase": WorkflowPhase.RESEARCH, "workflow_id": workflow_id}
             ))
+
+            try:
+                mcp_ctx = await self.mcp_client.retrieve_bi_context(
+                    query=f"{context.user_input.company_description} {context.user_input.product_details}",
+                    top_k=5,
+                    workflow_id=workflow_id,
+                )
+                context.intermediate_results["mcp_context"] = mcp_ctx.model_dump()
+            except Exception as mcp_exc:
+                logger.warning("MCP context enrichment skipped: %s", mcp_exc)
             
             research_result = await self.agents["research"].execute(
                 {"focus_areas": analysis.get("focus_areas", [])}, context
@@ -429,6 +461,230 @@ Provide the improved strategy in the same format."""
         
         return True
     
+    def _infer_bi_sql(self, query: str) -> Optional[str]:
+        """Map natural-language BI metric questions to safe read-only SQL when applicable."""
+        q = query.lower()
+        if any(k in q for k in ("arr", "mrr", "revenue", "nrr", "gross margin", "churn")):
+            if "region" in q:
+                return (
+                    "SELECT region, quarter, ROUND(SUM(arr_usd), 2) AS total_arr_usd, "
+                    "ROUND(AVG(net_revenue_retention_pct), 2) AS avg_nrr_pct "
+                    "FROM revenue_metrics GROUP BY region, quarter ORDER BY quarter DESC, total_arr_usd DESC"
+                )
+            if "segment" in q:
+                return (
+                    "SELECT segment, quarter, ROUND(SUM(arr_usd), 2) AS total_arr_usd, "
+                    "ROUND(AVG(churn_rate_pct), 2) AS avg_churn_pct "
+                    "FROM revenue_metrics GROUP BY segment, quarter ORDER BY quarter DESC, total_arr_usd DESC"
+                )
+            return (
+                "SELECT quarter, ROUND(SUM(arr_usd), 2) AS total_arr_usd, "
+                "ROUND(SUM(mrr_usd), 2) AS total_mrr_usd, "
+                "ROUND(AVG(net_revenue_retention_pct), 2) AS avg_nrr_pct "
+                "FROM revenue_metrics GROUP BY quarter ORDER BY quarter"
+            )
+        if any(k in q for k in ("cac", "ltv", "cohort", "payback")):
+            return (
+                "SELECT segment, ROUND(AVG(cac_usd), 2) AS avg_cac_usd, "
+                "ROUND(AVG(ltv_usd), 2) AS avg_ltv_usd, "
+                "ROUND(AVG(payback_months), 2) AS avg_payback_months "
+                "FROM customer_cohorts GROUP BY segment ORDER BY avg_ltv_usd DESC"
+            )
+        if any(k in q for k in ("channel", "roas", "marketing", "pipeline", "conversion")):
+            return (
+                "SELECT channel, quarter, spend_usd, pipeline_usd, closed_won_usd, roas "
+                "FROM channel_performance ORDER BY quarter DESC, roas DESC"
+            )
+        if any(k in q for k in ("kpi", "rule of 40", "magic number", "automation")):
+            return (
+                "SELECT metric_name, period, department, value, unit, target_value "
+                "FROM bi_kpis ORDER BY metric_name"
+            )
+        return None
+
+    async def execute_bi_query(
+        self,
+        query: str,
+        sql: Optional[str] = None,
+        workflow_id: Optional[str] = None,
+        top_k: int = 5,
+        use_reranker: Optional[bool] = None,
+        mock_mode: bool = False,
+    ) -> AgentStructuredResponse:
+        """
+        Execute a guarded, MCP-standardized BI query with dynamic routing,
+        hybrid retrieval, optional SQL execution, end-to-end tracing, and
+        Pydantic structured output.
+        """
+        start = time.perf_counter()
+
+        with tracer.trace_request(
+            "bi_query",
+            attributes={"query": query[:120], "has_sql": bool(sql), "workflow_id": workflow_id or ""},
+        ) as trace_rec:
+            # 1. Prompt-injection & embedded SQL-injection guardrail check
+            with tracer.span(trace_rec, "guardrail_check") as g_span:
+                verdict = guardrail_engine.check_prompt_injection(query)
+                g_span.attributes["allowed"] = verdict.allowed
+                g_span.attributes["risk_category"] = verdict.risk_category
+
+            if not verdict.allowed:
+                trace_rec.attributes["blocked"] = True
+                return AgentStructuredResponse(
+                    query=query,
+                    status="blocked",
+                    summary=verdict.reason or "Request blocked by input guardrails.",
+                    confidence=1.0,
+                    guardrail_verdict=verdict,
+                    trace_id=trace_rec.trace_id,
+                    latency_ms=round((time.perf_counter() - start) * 1000, 3),
+                )
+
+            # 2. Dynamic LLM router decision
+            with tracer.span(trace_rec, "dynamic_router") as r_span:
+                q_tokens = token_counter.count_tokens(query)
+                complexity = "complex" if (sql or len(query) > 120) else "medium"
+                decision = llm_router.select_model_with_decision(
+                    task_type="analysis",
+                    input_length=q_tokens,
+                    complexity=complexity,
+                    require_structured_output=True,
+                )
+                tracer.record_routing(decision.selected_tier, decision.model_id)
+                r_span.attributes["selected_tier"] = decision.selected_tier
+                r_span.attributes["model_id"] = decision.model_id
+                r_span.attributes["reason"] = decision.reason
+                r_span.fallback_used = decision.fallback_used
+
+            tool_calls_used: List[str] = []
+            citations: List[str] = []
+
+            # 3. MCP retrieve_bi_context
+            with tracer.span(trace_rec, "mcp.retrieve_bi_context") as ctx_span:
+                ctx_out = await self.mcp_client.retrieve_bi_context(
+                    query=query,
+                    top_k=top_k,
+                    workflow_id=workflow_id,
+                    mode="hybrid",
+                    use_reranker=use_reranker,
+                )
+                ctx_span.attributes["results_count"] = len(ctx_out.results)
+                ctx_span.attributes["mode"] = ctx_out.mode
+                ctx_span.attributes["reranker_applied"] = ctx_out.reranker_applied
+
+            tool_calls_used.append("retrieve_bi_context")
+            if ctx_out.success:
+                citations = [chunk.id for chunk in ctx_out.results if chunk.id]
+
+            # 4. MCP query_business_metrics (explicit SQL or inferred read-only BI SQL)
+            metrics_out: Optional[QueryBusinessMetricsOutput] = None
+            effective_sql = sql or self._infer_bi_sql(query)
+            if effective_sql:
+                with tracer.span(trace_rec, "mcp.query_business_metrics") as sql_span:
+                    metrics_out = await self.mcp_client.query_business_metrics(
+                        sql=effective_sql,
+                        max_rows=settings.MCP.get("max_rows", 50),
+                    )
+                    sql_span.attributes["success"] = metrics_out.success
+                    sql_span.attributes["row_count"] = metrics_out.row_count
+                    if not metrics_out.success:
+                        sql_span.status = "error"
+                        sql_span.error = metrics_out.error
+
+                tool_calls_used.append("query_business_metrics")
+                if not metrics_out.success and sql:
+                    trace_rec.attributes["blocked"] = True
+                    return AgentStructuredResponse(
+                        query=query,
+                        status="blocked",
+                        summary=metrics_out.error or "SQL query blocked by read-only validator.",
+                        confidence=1.0,
+                        tool_calls_used=tool_calls_used,
+                        citations=citations,
+                        metrics_data=metrics_out,
+                        retrieved_context=ctx_out.results,
+                        router_decision=decision,
+                        guardrail_verdict=GuardrailVerdict(
+                            allowed=False,
+                            reason=metrics_out.error,
+                            risk_category="sql_validation",
+                        ),
+                        trace_id=trace_rec.trace_id,
+                        latency_ms=round((time.perf_counter() - start) * 1000, 3),
+                    )
+
+            # 5. Final synthesis via LLMRouter (or deterministic grounded synthesis offline)
+            with tracer.span(trace_rec, "final_synthesis") as synth_span:
+                context_snippets = "\n".join(
+                    f"- [{c.id}] {c.content}" for c in ctx_out.results[:3]
+                )
+                metrics_snippet = (
+                    json.dumps(metrics_out.rows[:5])
+                    if (metrics_out and metrics_out.success)
+                    else "None"
+                )
+                synth_prompt = (
+                    f"Answer the BI question concisely using verified evidence.\n"
+                    f"Question: {query}\n"
+                    f"SQL Metrics: {metrics_snippet}\n"
+                    f"Retrieved Context:\n{context_snippets or 'None'}"
+                )
+
+                llm_resp = await llm_router.complete(
+                    prompt=synth_prompt,
+                    model_name=decision.selected_tier,
+                    task_type="analysis",
+                    json_mode=False,
+                    mock_mode=mock_mode,
+                )
+
+                synth_span.prompt_tokens = int(llm_resp.get("input_tokens", 0))
+                synth_span.completion_tokens = int(llm_resp.get("output_tokens", 0))
+                synth_span.cost_usd = float(llm_resp.get("cost", 0.0))
+                synth_span.fallback_used = bool(llm_resp.get("fallback_used", False))
+                synth_span.attributes["provider"] = llm_resp.get("provider", "unknown")
+                synth_span.attributes["model_id"] = llm_resp.get("model_id", decision.model_id)
+
+            if llm_resp.get("provider") == "offline_fallback":
+                parts = []
+                if metrics_out and metrics_out.success and metrics_out.rows:
+                    parts.append(
+                        f"Metrics ({metrics_out.row_count} rows): {json.dumps(metrics_out.rows[:3])}"
+                    )
+                if ctx_out.results:
+                    parts.append(
+                        f"Context ({len(ctx_out.results)} docs): {ctx_out.results[0].content[:160]}"
+                    )
+                if not parts:
+                    parts.append(
+                        "No matching SQL metrics or knowledge-base documents were found for this query."
+                    )
+                summary = " | ".join(parts)
+            else:
+                summary = llm_resp["content"]
+
+            confidence = (
+                0.9
+                if (metrics_out and metrics_out.success and metrics_out.rows)
+                else (0.78 if ctx_out.results else 0.45)
+            )
+
+            return AgentStructuredResponse(
+                query=query,
+                status="completed",
+                summary=summary,
+                confidence=confidence,
+                tool_calls_used=tool_calls_used,
+                citations=citations,
+                metrics_data=metrics_out,
+                retrieved_context=ctx_out.results,
+                router_decision=decision,
+                guardrail_verdict=verdict,
+                trace_id=trace_rec.trace_id,
+                latency_ms=round((time.perf_counter() - start) * 1000, 3),
+                cost_usd=float(llm_resp.get("cost", 0.0)),
+            )
+
     def get_agent_metrics(self) -> Dict[str, Any]:
         """Get metrics from all agents."""
         metrics = {}

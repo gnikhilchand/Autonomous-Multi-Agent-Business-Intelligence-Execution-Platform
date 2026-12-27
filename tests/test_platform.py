@@ -5,7 +5,7 @@ import pytest
 import asyncio
 from datetime import datetime
 
-from src.models import BusinessInput, WorkflowStatus, TaskStatus, AgentType
+from src.models import BusinessInput, WorkflowContext, WorkflowStatus, TaskStatus, AgentType
 from src.orchestrator import AgentOrchestrator
 from src.agents import (
     OrchestratorAgent, ResearchAgent, StrategyAgent,

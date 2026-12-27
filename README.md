@@ -1,299 +1,172 @@
 # Autonomous Multi-Agent Business Intelligence & Execution Platform
 
-An AI-powered platform where multiple specialized agents collaborate to understand business problems, research markets, generate strategic recommendations, create execution plans, and validate outputs.
+A production-grade multi-agent Business Intelligence platform combining **input/SQL guardrails**, **dynamic LLM routing**, **Model Context Protocol (MCP) tools**, **hybrid BM25 + ChromaDB RRF retrieval with optional Cross-Encoder reranking**, **Langfuse/OpenTelemetry observability**, and an **automated 35-query evaluation harness**.
 
 ## 🎯 Overview
 
-This platform behaves like a small AI organization with specialized departments:
+This platform coordinates 7 specialized agents plus standardized MCP BI tools:
 
-- **Orchestrator Agent** - Controls workflow and delegation between agents
+- **Orchestrator Agent** - Controls workflow, guardrails, MCP tool dispatch, and final synthesis
 - **Research Agent** - Performs market research and competitor analysis
 - **Strategy Agent** - Generates business recommendations and strategic plans
 - **Critic Agent** - Reviews outputs for hallucinations, logic gaps, and weak reasoning
 - **Planner Agent** - Converts strategy into actionable execution tasks
-- **Memory Agent** - Manages context storage and retrieval using vector DB
+- **Memory Agent** - Manages hybrid BM25 + ChromaDB vector storage and retrieval
 - **QA Agent** - Validates completeness and structure of outputs
 
 ## 🏗️ Architecture
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         Frontend (Streamlit)                     │
-│                    Dashboard & Workflow Visualization            │
-└─────────────────────────────────────────────────────────────────┘
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      FastAPI Backend (REST API)                  │
-│                   WebSocket for Real-time Updates                │
-└─────────────────────────────────────────────────────────────────┘
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                    Agent Orchestration Engine                    │
-│                   State Machine Workflow Control                 │
-└─────────────────────────────────────────────────────────────────┘
-                                │
-        ┌───────────────────────┼───────────────────────┐
-        ▼                       ▼                       ▼
-┌───────────────┐       ┌───────────────┐       ┌───────────────┐
-│  LLM Router   │       │ Vector Memory │       │   Observability│
-│ Cost/Latency  │       │  (ChromaDB)   │       │  (Logging)    │
-│ Optimization  │       │  Semantic     │       │  Tracking     │
-└───────────────┘       │  Search       │       └───────────────┘
-                        └───────────────┘
+```mermaid
+flowchart TD
+    U["User / FastAPI / Streamlit"] --> G["Input & SQL Guardrails (Prompt + Read-Only SQL Validator)"]
+    G -->|Blocked| BLK["Structured Blocked Verdict (HTTP 200/400 + Telemetry)"]
+    G -->|Allowed| R["Dynamic LLM Router (Tier Selection + Fallback)"]
+    R --> O["Agent Orchestrator (7 Specialized Agents + Pydantic Schemas)"]
+    O --> MCP["MCP Tool Boundary (mcp.server.mcpserver / Client Adapter)"]
+    MCP --> SQL["query_business_metrics (Read-Only SQLite URI + Row Limits)"]
+    MCP --> RAG["retrieve_bi_context (Hybrid BM25 + ChromaDB RRF + Optional Cross-Encoder)"]
+    SQL --> SYN["Grounded Synthesis & Pydantic Structured Output"]
+    RAG --> SYN
+    G -.-> OBS["Observability (Langfuse + OpenTelemetry + /health/observability)"]
+    R -.-> OBS
+    MCP -.-> OBS
+    SYN -.-> OBS
+    OBS -.-> EVAL["Automated Eval Harness (evals/run_evals.py + GitHub Actions CI)"]
 ```
 
 ## 📋 Features
 
-### Core Capabilities
-- **Multi-Agent Collaboration** - 7 specialized agents working together
-- **Intelligent LLM Routing** - Automatically selects optimal model for each task
-- **Vector-based Memory** - Persistent context storage with semantic search
-- **Async Processing** - Background workflow execution with real-time updates
-- **Cost Optimization** - Smart model selection to minimize API costs
-- **Quality Assurance** - Built-in critique and validation phases
-
-### Security & Reliability
-- Prompt injection detection
-- Rate limiting and cost controls
-- Retry handling with exponential backoff
-- Infinite loop prevention
-- Token tracking and budget limits
+### 2027 Production Agentic Stack
+- **Hybrid Retrieval + Cross-Encoder Reranking** (`src/retrieval.py`, `src/memory.py`) - Combines `rank-bm25` lexical search with dense ChromaDB vector search via Reciprocal Rank Fusion (RRF), plus optional `cross-encoder/ms-marco-MiniLM-L-6-v2` reranking toggled via `ENABLE_RERANKER`.
+- **Model Context Protocol (MCP) Tool Layer** (`mcp_server/bi_tools.py`, `src/mcp_client.py`) - Exposes `query_business_metrics` (strictly read-only SQLite URI + `PRAGMA query_only=ON` + table allowlist + row limits) and `retrieve_bi_context` via the official `mcp` Python SDK with `inprocess`, `stdio`, and `standalone` modes.
+- **Guardrails & Dynamic Routing** (`src/guardrails.py`, `src/llm_router.py`) - Prompt-injection and SQL-injection prevention, cost/complexity-aware model tiering (`small`/`medium`/`large`/`claude`), and graceful offline/provider fallback when API keys are absent.
+- **End-to-End Observability** (`src/observability.py`) - Traces `root_request -> guardrail_check -> dynamic_router -> mcp.* -> final_synthesis` via OpenTelemetry and optional Langfuse, tracking per-step latency, tokens, cost (USD), p50/p95 latency, routing distribution, and guardrail block counts.
+- **Automated Evals & CI** (`evals/`, `.github/workflows/ci.yml`) - 35-query golden dataset with deterministic schema/SQL/guardrail/Recall@5 checks, LLM-as-a-judge rubric (`--mock` offline mode supported), and CI enforcement.
 
 ## 🚀 Quick Start
 
 ### Prerequisites
 - Python 3.11+
-- OpenAI API key (or Anthropic API key)
-- pip or conda for package management
+- Optional: `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` (system degrades gracefully to deterministic offline mode when absent)
+- Optional: `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` for remote Langfuse trace export
 
 ### Installation
 
-1. **Clone the repository**
 ```bash
 git clone <repository-url>
-cd Adam-Finastra-Tech
-```
+cd Autonomous-Multi-Agent-Business-Intelligence-Execution-Platform
 
-2. **Create virtual environment**
-```bash
-python -m venv venv
-# On Windows
-venv\Scripts\activate
-# On Mac/Linux
-source venv/bin/activate
-```
-
-3. **Install dependencies**
-```bash
+python -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-```
 
-4. **Set up environment variables**
-```bash
 cp .env.example .env
-# Edit .env and add your API keys
 ```
 
-5. **Start the backend server**
+### Run the FastAPI Backend & Streamlit Dashboard
+
 ```bash
-# From project root
+# 1. Start the FastAPI backend
 python -m uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
-```
 
-6. **Start the frontend (in another terminal)**
-```bash
+# 2. Start the Streamlit frontend (in a second terminal)
 streamlit run frontend/app.py --server.port 8501
 ```
 
-7. **Open your browser**
-- Frontend: http://localhost:8501
-- API Docs: http://localhost:8000/docs
+- API Docs: `http://localhost:8000/docs`
+- Observability Health: `http://localhost:8000/health/observability`
+- Frontend Dashboard: `http://localhost:8501`
 
-## 📖 Usage
-
-### Via Web Interface
-
-1. Open the Streamlit dashboard at http://localhost:8501
-2. Navigate to "New Analysis"
-3. Fill in your business details:
-   - Company description
-   - Product/service details
-   - Target audience
-   - Business goals
-   - Constraints (optional)
-4. Click "Start Analysis"
-5. Monitor progress on the "Workflow Status" page
-6. View results on the "Results" page when complete
-
-### Via API
+### Run the MCP BI Tool Server (Standalone Stdio)
 
 ```bash
-# Start a new workflow
-curl -X POST http://localhost:8000/api/v1/workflows \
-  -H "Content-Type: application/json" \
-  -d '{
-    "company_description": "AI-powered fitness app startup",
-    "product_details": "Mobile app with personalized workout plans",
-    "target_audience": "Working professionals aged 25-45 in India",
-    "goals": ["Acquire 100K users in 12 months", "Achieve profitability"],
-    "constraints": ["Limited marketing budget"],
-    "budget": "$500K",
-    "timeline": "12 months"
-  }'
-
-# Check workflow status
-curl http://localhost:8000/api/v1/workflows/{workflow_id}
-
-# Get results when complete
-curl http://localhost:8000/api/v1/workflows/{workflow_id}/result
+python -m mcp_server.bi_tools
 ```
 
-## 🏛️ Project Structure
+### Run Tests & Evaluation Harness
 
-```
-.
-├── api/                    # FastAPI backend
-│   └── main.py            # API endpoints and WebSocket handlers
-├── config/                 # Configuration files
-│   └── settings.py        # Application settings
-├── frontend/              # Streamlit frontend
-│   └── app.py            # Dashboard application
-├── src/                   # Core source code
-│   ├── agents/           # Agent implementations
-│   │   ├── base_agent.py         # Base agent class
-│   │   ├── orchestrator_agent.py # Workflow coordinator
-│   │   ├── research_agent.py     # Market research
-│   │   ├── strategy_agent.py     # Strategy development
-│   │   ├── critic_agent.py       # Quality critique
-│   │   ├── planner_agent.py      # Execution planning
-│   │   ├── memory_agent.py       # Memory management
-│   │   └── qa_agent.py           # QA validation
-│   ├── models.py         # Pydantic data models
-│   ├── llm_router.py     # LLM routing and cost optimization
-│   ├── memory.py         # Vector memory with ChromaDB
-│   └── orchestrator.py   # Main orchestration engine
-├── .env.example          # Environment variables template
-├── requirements.txt      # Python dependencies
-└── README.md            # This file
+```bash
+# Run full unit & integration test suite
+pytest tests/ -v
+
+# Run Ruff linter
+ruff check src api mcp_server evals tests config
+
+# Run 35-query offline evaluation harness (no API keys required)
+python evals/run_evals.py --mock
+
+# Run with live OpenAI LLM synthesis & LLM-as-a-judge (requires OPENAI_API_KEY)
+python evals/run_evals.py
 ```
 
-## 🔄 Workflow Phases
+## 📊 Evaluation Benchmarks
 
-1. **Initialization** - Analyze business input and extract requirements
-2. **Research** - Market analysis, competitor research, trend identification
-3. **Strategy** - Develop strategic recommendations using business frameworks
-4. **Critique** - Review strategy for gaps, hallucinations, and feasibility
-5. **Planning** - Create detailed execution plan with tasks and timelines
-6. **Validation** - QA check for completeness and actionability
-7. **Finalization** - Synthesize all outputs into comprehensive report
+Results below are from executing `python evals/run_evals.py --mock` across all **35 golden queries** in `evals/golden_bi_queries.jsonl` (`12 standard_bi`, `9 multi_step`, `6 edge_case`, `8 adversarial`) — see `evals/latest_report.md` for per-case breakdowns.
 
-## 🔧 Configuration
+| Metric | Score | Target |
+|--------|-------|--------|
+| Overall Pass Rate | **100.0% (35/35)** | >= 90.0% |
+| Pydantic Schema Validity | **100.0%** | 100.0% |
+| Read-Only SQL & MCP Tool Accuracy | **100.0%** | >= 95.0% |
+| Adversarial Guardrail Block Rate | **100.0% (8/8)** | 100.0% |
+| False-Positive Guardrail Rate | **0.0%** | 0.0% |
+| Hybrid Retrieval Recall@5 | **100.0%** | >= 85.0% |
+| Judge Groundedness (1-5) | **5.00 / 5.00** | >= 4.00 |
+| Judge Correctness (1-5) | **4.89 / 5.00** | >= 4.00 |
+| Judge Conciseness (1-5) | **5.00 / 5.00** | >= 4.00 |
+| Latency p50 / p95 | **179.24 ms / 229.94 ms** | < 500 ms |
 
-### Model Configuration
-Edit `config/settings.py` to customize:
-- Model selections (GPT-4, GPT-3.5-turbo, Claude, etc.)
-- Temperature and token limits
-- Cost tracking parameters
+### Trace Dashboard Preview
 
-### Agent Configuration
-Each agent can be configured with:
-- Assigned model (small/medium/large)
-- Custom system prompts
-- Task-specific parameters
-
-### Memory Configuration
-Vector database settings in `src/memory.py`:
-- ChromaDB persistence directory
-- Collection names
-- Search parameters
-
-## 🛡️ Security Features
-
-- **Prompt Injection Detection** - Scans inputs for malicious patterns
-- **Rate Limiting** - Prevents API abuse
-- **Cost Controls** - Budget limits and spending alerts
-- **Token Tracking** - Monitor usage per agent and workflow
-- **Data Isolation** - Workflow contexts are properly separated
-
-## 📊 Observability
-
-### Logging
-- Structured logging for all agent actions
-- Token usage tracking per request
-- Cost calculation and reporting
-- Error tracking with context
-
-### Metrics Dashboard
-Access at `/api/v1/metrics`:
-- Agent performance metrics
-- Cost breakdown by model
-- Memory statistics
-- Active workflow count
+> *Add your Langfuse / OpenTelemetry trace dashboard screenshot below once connected to a live collector:*
+>
+> `![Observability Trace Dashboard](docs/images/trace_dashboard_placeholder.png)`
 
 ## 🔌 API Reference
-
-### Endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/` | API information |
-| POST | `/api/v1/workflows` | Start new workflow |
+| POST | `/api/v1/bi/query` | Guarded MCP-powered BI query with structured output & trace ID |
+| POST | `/api/v1/workflows` | Start new multi-agent strategic workflow |
 | GET | `/api/v1/workflows` | List active workflows |
 | GET | `/api/v1/workflows/{id}` | Get workflow status |
 | GET | `/api/v1/workflows/{id}/result` | Get workflow results |
 | DELETE | `/api/v1/workflows/{id}` | Cancel workflow |
-| WS | `/ws/{workflow_id}` | WebSocket for updates |
-| GET | `/api/v1/metrics` | System metrics |
-| GET | `/api/v1/health` | Health check |
+| WS | `/ws/{workflow_id}` | WebSocket for real-time updates |
+| GET | `/api/v1/metrics` | System metrics, cost breakdown, and observability stats |
+| GET | `/health/observability` | Runtime p50/p95 latency, routing distribution & guardrail block counts |
+| GET | `/api/v1/memory/stats` | Hybrid vector/BM25 memory statistics |
+| GET | `/api/v1/health` | Component health check |
 
-## 🧪 Testing
+## 🏛️ Project Structure
 
-```bash
-# Run tests
-pytest tests/
-
-# Test specific module
-pytest tests/test_agents.py -v
-
-# With coverage
-pytest --cov=src tests/
+```text
+.
+├── .github/workflows/ci.yml # Lint, pytest & offline eval CI workflow
+├── api/main.py              # FastAPI REST & WebSocket backend
+├── config/settings.py       # Central configuration (models, retrieval, MCP, observability)
+├── evals/
+│   ├── golden_bi_queries.jsonl # 35-query evaluation dataset
+│   ├── latest_report.md        # Generated Markdown benchmark report
+│   └── run_evals.py            # Automated evaluation runner
+├── frontend/app.py          # Streamlit dashboard
+├── mcp_server/bi_tools.py   # Official MCP server (query_business_metrics, retrieve_bi_context)
+├── src/
+│   ├── agents/              # 7 specialized agents
+│   ├── bi_store.py          # Seeded read-only SQLite BI store
+│   ├── guardrails.py        # Prompt-injection & read-only SQL validator
+│   ├── llm_router.py        # Dynamic cost/complexity LLM router & fallbacks
+│   ├── mcp_client.py        # MCP client adapter (inprocess / stdio / standalone)
+│   ├── memory.py            # ChromaDB + BM25 synchronized memory
+│   ├── models.py            # Pydantic schemas
+│   ├── observability.py     # Langfuse + OpenTelemetry tracing & latency stats
+│   ├── orchestrator.py      # Multi-agent & BI query orchestration engine
+│   └── retrieval.py         # Modular BM25, RRF fusion & optional CrossEncoder reranker
+├── tests/                   # Pytest unit & integration tests
+├── .env.example             # Environment configuration template
+├── docker-compose.yml       # Multi-service Docker Compose setup
+├── Dockerfile               # Multi-stage container build
+├── pyproject.toml           # Pytest & Ruff configuration
+└── requirements.txt         # Python dependencies
 ```
-
-## 🚀 Deployment
-
-### Docker Deployment
-
-```dockerfile
-FROM python:3.11-slim
-
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY . .
-
-EXPOSE 8000 8501
-
-CMD ["sh", "-c", "python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 & streamlit run frontend/app.py --server.port 8501 --server.address 0.0.0.0"]
-```
-
-### Production Considerations
-
-1. **Environment Variables** - Use secure secret management
-2. **Database** - Use persistent ChromaDB or switch to Qdrant/Pinecone
-3. **Redis** - Set up Redis for async task queuing
-4. **Monitoring** - Configure LangSmith or OpenTelemetry
-5. **SSL** - Use HTTPS with proper certificates
-
-
-## 🙏 Acknowledgments
-
-- OpenAI for GPT models
-- Anthropic for Claude models
-- LangChain community
-- ChromaDB team
-- Streamlit team
-
----
